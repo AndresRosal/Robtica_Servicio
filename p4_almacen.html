@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>P4: Almacén Amazon - Andrés Rosal</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; background-color: #f9f9f9; margin: 0; padding: 0;">
+
+    <!-- Barra de navegación para volver -->
+    <nav style="background: #2c3e50; padding: 15px; text-align: left;">
+        <a href="index.html" style="color: white; text-decoration: none; font-weight: bold;">← Volver al Menú Principal</a>
+    </nav>
+
+    <section style="max-width: 800px; margin: 40px auto; background: white; padding: 40px; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
+        <h1 style="color: #2c3e50; border-bottom: 2px solid #e67e22; padding-bottom: 10px; margin-top: 0;">Vlog: Práctica de Robótica de Servicio - Almacén Amazon</h1>
+        <p><strong>Autor:</strong> Andrés Rosal<br>
+        <strong>Asignatura:</strong> Robótica de Servicio</p>
+
+        <h2 style="color: #e67e22;">1. Introducción y Retos Técnicos</h2>
+        <p>El objetivo de esta práctica es programar un robot logístico que, conociendo el mapa del almacén y su posición en él, va hasta una estantería, la levanta con su plataforma y la lleva hasta un muelle de destino, buscando siempre el camino más corto. Para planificar las rutas he usado la librería <strong>OMPL</strong>. Además, el profesor añadió dos requisitos: una vez movida una estantería, debe desaparecer del mapa en su posición original, y el código no puede superar las 350 líneas.</p>
+
+        <p>He resuelto la práctica en tres versiones, cada una más completa que la anterior:</p>
+        <ol>
+            <li><strong>Planificación en 2D con mapa inflado:</strong> el robot se trata como un círculo y se planifica solo la posición (x, y).</li>
+            <li><strong>Planificación geométrica con huella real:</strong> se planifica también la orientación y se comprueba la forma rectangular del robot y de la estantería.</li>
+            <li><strong>Planificación basada en control con un robot Ackermann:</strong> el robot se mueve como un coche, así que el planificador genera directamente órdenes de movimiento que el robot puede ejecutar.</li>
+        </ol>
+
+        <p>Los principales retos han sido:</p>
+        <ul>
+            <li><strong>El tamaño con carga:</strong> sin carga el robot es pequeño, pero con la estantería encima ocupa unos 2 x 0,8 m y gira con él, así que una ruta válida sin carga puede chocar con carga.</li>
+            <li><strong>El mapa solo tiene las patas:</strong> en el mapa la estantería aparece como cuatro puntos, y además las patas del mapa están algo desplazadas respecto a las reales del simulador.</li>
+            <li><strong>Huecos muy justos:</strong> el hueco entre las patas para meterse debajo es de apenas unos centímetros por cada lado, demasiado poco para que el planificador lo resuelva bien.</li>
+            <li><strong>Actualizar el mapa:</strong> al levantar una estantería sus patas dejan de ser un obstáculo y hay que borrarlas del mapa para que las siguientes rutas puedan pasar por ahí.</li>
+        </ul>
+
+        <h2 style="color: #e67e22;">2. Versión 1: Planificación en 2D con Mapa Inflado</h2>
+        <p>En el vídeo se ve al robot llevando las seis estanterías hasta los muelles y volviendo a casa. <strong>El vídeo está acelerado con un factor de velocidad de x4.</strong> En el mapa se ve en gris la zona inflada alrededor de los obstáculos, en azul la ruta planificada y en rojo el robot.</p>
+
+        <div style="text-align: center; margin: 30px 0;">
+            <video width="100%" controls style="border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-width: 700px;">
+                <source src="p4_1_x4.mp4" type="video/mp4">
+                Tu navegador no soporta la reproducción de video.
+            </video>
+            <p style="color: #666; font-size: 0.85rem; margin-top: 10px;">Vídeo reproducido a velocidad x4</p>
+        </div>
+
+        <p>Es la versión más sencilla. Todo se apoya en la <strong>transformada de distancia</strong> del mapa: para cada píxel libre se calcula a cuántos metros está del obstáculo más cercano. Así, comprobar si el robot cabe en un punto es simplemente mirar si esa distancia es mayor que su radio.</p>
+        <ul style="background: #fdf2e9; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Dos radios:</strong> sin carga se usa un radio de 0,28 m (el robot más un margen) y con carga 1,10 m, que es la mitad de la diagonal de la estantería más un margen. Como la estantería gira con el robot, el círculo cubre cualquier orientación.</li>
+            <li><strong>Planificador:</strong> RRT* en el espacio (x, y) minimizando la longitud del camino. Si no encuentra solución lo vuelve a intentar con más tiempo (hasta tres veces) y, si el inicio o el objetivo caen dentro de la zona inflada, se desplazan al punto válido más cercano.</li>
+            <li><strong>Seguimiento:</strong> el robot va de punto en punto. Primero gira en el sitio hasta apuntar al siguiente punto y después avanza con un control proporcional en velocidad lineal y angular. Con carga va más despacio, y en el último punto la tolerancia es más pequeña para quedar bien colocado.</li>
+            <li><strong>Actualización del mapa:</strong> nada más levantar la estantería se borran sus patas del mapa y se recalcula la transformada de distancia.</li>
+            <li><strong>Salida:</strong> tras dejar la estantería, el robot retrocede 1,3 m en recto para salir de debajo.</li>
+        </ul>
+        <p>El problema de esta versión es que el círculo de 1,10 m es muy conservador: con carga cierra pasillos por los que la estantería sí cabría, y no tiene en cuenta hacia dónde mira el robot.</p>
+
+        <h2 style="color: #e67e22;">3. Versión 2: Planificación Geométrica con la Huella Real</h2>
+        <p>En este vídeo el robot lleva las seis estanterías a los muelles, dos en cada uno. <strong>El vídeo está acelerado con un factor de velocidad de x4.</strong> En el mapa se dibuja, en cada punto de la ruta, el rectángulo que ocupa el robot o la estantería. <strong>Nota:</strong> durante la grabación se me apagó la pantalla, por eso hay un pequeño salto en mitad del vídeo.</p>
+
+        <div style="text-align: center; margin: 30px 0;">
+            <video width="100%" controls style="border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-width: 700px;">
+                <source src="p4_2_x4.mp4" type="video/mp4">
+                Tu navegador no soporta la reproducción de video.
+            </video>
+            <p style="color: #666; font-size: 0.85rem; margin-top: 10px;">Vídeo reproducido a velocidad x4</p>
+        </div>
+
+        <p>Aquí el estado ya no es solo la posición sino <strong>(x, y, θ)</strong>, y en vez de un círculo se usa la forma real: un rectángulo de 0,66 x 0,66 m sin carga y de 2,30 x 1,00 m con la estantería (con margen incluido). La huella se representa como una rejilla de puntos que se gira y se traslada a la pose del robot; la pose es válida si todos esos puntos caen en píxeles libres.</p>
+        <ul style="background: #fdf2e9; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Toda la estantería es obstáculo:</strong> al empezar se pinta en el mapa el rectángulo completo de cada estantería, porque aunque el robot solo cabe entre las patas, una estantería cargada no puede pasar por debajo de otra.</li>
+            <li><strong>Validador de movimiento propio:</strong> el robot no se mueve de lado, así que entre dos puntos gira en el sitio, va en recto y vuelve a girar. Si OMPL interpolase x, y y θ a la vez, el movimiento comprobado no sería el que hace el robot. Por eso implementé un <em>MotionValidator</em> que comprueba exactamente esos tres movimientos, eligiendo ir de frente o marcha atrás según lo que necesite menos giro.</li>
+            <li><strong>Planificador:</strong> RRT* en SE2. Si falla, se cambia a RRTConnect, que crece también desde el objetivo y llega mejor a huecos estrechos.</li>
+            <li><strong>Simplificación propia:</strong> no uso la simplificación de OMPL porque parte los tramos en otros más pequeños que para este robot serían movimientos distintos. En su lugar uno cada punto con el más lejano al que se puede llegar directamente y quito los giros que sobran.</li>
+            <li><strong>Coger la estantería:</strong> se planifica hasta un punto de espera 1,75 m delante de la estantería, mirando hacia ella, y la entrada se hace en recto sin planificar, porque el hueco entre las patas es de solo unos 8 cm por lado. Tras levantarla, se borra del mapa y el robot retrocede en recto para tener sitio para girar.</li>
+            <li><strong>Dejarla:</strong> se planifica hasta el muelle con orientación 0, se baja la estantería y el robot sale en recto a lo largo de ella. La estantería dejada se pinta en su nueva posición para que las siguientes rutas no la atraviesen. Por eso la estantería 6 se lleva antes que la 5: su sitio queda detrás del de la 5.</li>
+            <li><strong>Si no hay ruta:</strong> la estantería se devuelve a su sitio y se sigue con la siguiente tarea.</li>
+        </ul>
+
+        <h2 style="color: #e67e22;">4. Versión 3: Planificación Basada en Control con Robot Ackermann</h2>
+        <p>En la última versión el robot tiene dirección tipo coche (Ackermann), así que no puede girar en el sitio. <strong>El vídeo está acelerado con un factor de velocidad de x4</strong>, ya que cada planificación puede tardar bastantes segundos. Las estanterías se llevan alternando entre dos muelles; la que se acaba de dejar se quita a mano para poder volver a usar ese muelle.</p>
+
+        <div style="text-align: center; margin: 30px 0;">
+            <video width="100%" controls style="border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-width: 700px;">
+                <source src="p4_3_x4.mp4" type="video/mp4">
+                Tu navegador no soporta la reproducción de video.
+            </video>
+            <p style="color: #666; font-size: 0.85rem; margin-top: 10px;">Vídeo reproducido a velocidad x4</p>
+        </div>
+
+        <p>En lugar de planificar puntos y luego ver cómo llegar a ellos, aquí el planificador (<strong>SST</strong>, de la parte de control de OMPL) construye el árbol aplicando órdenes reales sobre el modelo cinemático del coche:</p>
+        <p style="text-align: center; font-family: monospace; background: #f4f4f4; padding: 10px; border-radius: 6px;">x' = v·cos(θ) &nbsp;&nbsp; y' = v·sin(θ) &nbsp;&nbsp; θ' = v·tan(φ) / L</p>
+        <ul style="background: #fdf2e9; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Seis maniobras:</strong> el control es un número que elige una de las piezas de las rutas óptimas de un coche: recta, curva a tope a la izquierda y curva a tope a la derecha, hacia delante y hacia atrás. El planificador decide cuánto dura cada una. Con carga, la marcha atrás tiene más peso, porque la estantería se lleva al muelle entrando marcha atrás y así no hace falta dar la vuelta cargado.</li>
+            <li><strong>Distancia Reeds-Shepp:</strong> el espacio de estados usa la distancia de Reeds-Shepp, que mide lo que de verdad le cuesta a un coche ir de una pose a otra. Con la distancia en línea recta el árbol crecía mal y salían rutas muy retorcidas.</li>
+            <li><strong>Búsqueda dirigida:</strong> desde cada nodo se prueban cinco maniobras y se elige la que más acerca, y la búsqueda se limita al rectángulo que contiene el inicio y el objetivo (más 3 m de margen), para no gastar tiempo en la otra punta del almacén.</li>
+            <li><strong>Comprobación de colisiones:</strong> se usa la transformada de distancia con la huella rectangular, comprobando primero dos atajos: si el círculo exterior está libre la pose es válida, y si el interior choca no lo es. Solo en los casos intermedios se comprueban todos los puntos de la huella. Se exige 0,25 m de margen, salvo cerca del inicio, donde se permite menos para poder salir si el robot empieza pegado a algo.</li>
+            <li><strong>Eje trasero:</strong> el modelo es el del eje trasero, pero la HAL da la pose del centro del robot, así que se convierte de una a otra antes de planificar y al seguir la ruta.</li>
+            <li><strong>Seguimiento con <em>pure pursuit</em>:</strong> las órdenes se convierten en una ruta de puntos cada 3 cm. La ruta se divide en tramos de un mismo sentido (adelante o atrás) y el robot para en cada cambio de marcha. En cada tramo apunta a un punto 0,9 m por delante y gira con la curvatura correspondiente, limitada al radio de giro real. Si se aleja más de 1 m de la ruta, replanifica.</li>
+            <li><strong>Entradas en recto:</strong> igual que en la versión 2, el robot llega a un punto de espera delante de la estantería y entra en recto. Con la carga va a un punto 1,2 m por delante del muelle y entra marcha atrás en recto, para dejarla bien alineada.</li>
+        </ul>
+
+        <h2 style="color: #e67e22;">5. Observaciones</h2>
+        <p>En algunos momentos se ve que el robot roza las patas de la estantería al salir de debajo después de dejarla. Esto se debe a que la estantería gira un poco sobre la plataforma durante el transporte y queda torcida respecto al robot. Si no girase, la salida en recto no tocaría las patas en ningún momento.</p>
+        <p>Como conclusión, la versión 1 es la más rápida de planificar pero la más conservadora; la versión 2 aprovecha mucho mejor el espacio al tener en cuenta la forma y la orientación; y la versión 3 es la única que genera rutas que un robot tipo coche puede ejecutar de verdad, a cambio de tiempos de planificación bastante mayores.</p>
+    </section>
+
+    <footer style="text-align: center; padding: 20px; color: #666; font-size: 0.8rem;">
+        &copy; 2026 Andrés Rosal - Prácticas de Robótica
+    </footer>
+
+</body>
+</html>
