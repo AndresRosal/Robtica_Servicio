@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>P5: Localización Monte Carlo - Andrés Rosal</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; background-color: #f9f9f9; margin: 0; padding: 0;">
+
+    <!-- Barra de navegación para volver -->
+    <nav style="background: #2c3e50; padding: 15px; text-align: left;">
+        <a href="index.html" style="color: white; text-decoration: none; font-weight: bold;">← Volver al Menú Principal</a>
+    </nav>
+
+    <section style="max-width: 800px; margin: 40px auto; background: white; padding: 40px; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
+        <h1 style="color: #2c3e50; border-bottom: 2px solid #8e44ad; padding-bottom: 10px; margin-top: 0;">Vlog: Práctica de Robótica de Servicio - Localización Monte Carlo</h1>
+        <p><strong>Autor:</strong> Andrés Rosal<br>
+        <strong>Asignatura:</strong> Robótica de Servicio</p>
+
+        <h2 style="color: #8e44ad;">1. Introducción y Retos Técnicos</h2>
+        <p>El objetivo de esta práctica es que un robot aspiradora averigüe dónde está dentro de una casa sin que nadie se lo diga. Solo dispone del mapa de la vivienda, de un láser de 180 haces que mide la distancia a las paredes que tiene delante y de una odometría con ruido. Para resolverlo he implementado un <strong>filtro de partículas</strong>, también llamado localización Monte Carlo: se reparten muchas posiciones posibles del robot por el mapa y, a medida que se mueve, se van quedando solo las que son coherentes con lo que mide el láser.</p>
+
+        <p>Los principales retos han sido:</p>
+        <ul>
+            <li><strong>No se conoce la posición inicial:</strong> al arrancar el robot puede estar en cualquier punto de la casa y mirando en cualquier dirección, así que hay que cubrir todo el mapa con miles de hipótesis.</li>
+            <li><strong>Habitaciones parecidas:</strong> varias zonas de la casa son rectangulares y desde dentro el láser ve algo muy similar. Si el filtro se decide demasiado pronto, se queda en la habitación equivocada.</li>
+            <li><strong>Pasar de metros a píxeles:</strong> el láser y la odometría trabajan en metros (coordenadas de Gazebo), pero el mapa es una imagen de 1012 x 1012 píxeles. Además, los ejes de la imagen no coinciden con los del mundo.</li>
+            <li><strong>El mapa no es exactamente la realidad:</strong> el exterior de la casa y algunos muebles aparecen como zonas negras macizas, y hay muebles que el láser ve pero que en el mapa no están igual. El modelo tiene que tolerar estas diferencias.</li>
+        </ul>
+
+        <h2 style="color: #8e44ad;">2. Demostración del Algoritmo</h2>
+        <p>En el vídeo se ve cómo, al principio, las partículas (en azul) están repartidas por toda la casa con orientaciones aleatorias. Conforme el robot avanza y gira esquivando las paredes, las partículas incompatibles con el láser desaparecen y las que quedan se agrupan en unas pocas zonas candidatas. Al final la nube se concentra en un único punto que coincide con el robot real, y la posición estimada lo sigue mientras recorre la casa.</p>
+
+        <!-- Contenedor del video -->
+        <div style="text-align: center; margin: 30px 0;">
+            <video width="100%" controls style="border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-width: 700px;">
+                <source src="p5_montecarlo.mp4" type="video/mp4">
+                Tu navegador no soporta la reproducción de video.
+            </video>
+        </div>
+
+        <h2 style="color: #8e44ad;">3. Estrategia de Implementación: el Filtro de Partículas</h2>
+        <p>Cada partícula es una hipótesis completa de dónde está el robot: una posición (x, y) y una orientación θ. El filtro nunca termina: en cada ciclo repite los mismos pasos y va siguiendo al robot mientras se mueve. Solo se actualiza cuando el robot ha avanzado al menos 5 cm o ha girado unos 5º; si se actualizara con el robot parado, las partículas se acabarían agrupando en una hipótesis sin haber recibido información nueva.</p>
+        <ul style="background: #f4ecf7; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Inicialización:</strong> se colocan 6000 partículas en píxeles libres del mapa elegidos al azar, cada una con una orientación aleatoria. Tras el primer remuestreo el filtro trabaja con 1500, que son suficientes una vez que la incertidumbre se ha reducido.</li>
+            <li><strong>Modelo de movimiento:</strong> se calcula cuánto se ha desplazado el robot según la odometría, expresado en su propio marco (cuánto ha avanzado, cuánto se ha desviado de lado y cuánto ha girado). Ese mismo desplazamiento se aplica a cada partícula según hacia dónde mire ella, añadiendo ruido gaussiano proporcional al movimiento. El ruido refleja que la odometría no es exacta y hace que las partículas repetidas se separen un poco y exploren alrededor.</li>
+            <li><strong>Modelo de observación:</strong> a cada partícula se le pregunta "si el robot estuviera aquí, ¿cuadraría el láser que estoy viendo?". Para responder, se colocan los puntos del láser real como si se hubieran medido desde la partícula y se mira a qué distancia caen de una pared del mapa. Si la partícula está en el sitio correcto, los puntos caen justo encima de las paredes; si no, caen en mitad del suelo. El peso es <em>exp(-Σd² / 2σ²)</em>. Uso 18 de los 180 haces (uno de cada diez), que dan información suficiente y permiten evaluar miles de partículas en cada ciclo. Las partículas que caen dentro de una pared o fuera de la casa reciben peso cero.</li>
+            <li><strong>Remuestreo:</strong> se genera una población nueva eligiendo cada partícula al azar según su peso, con el método de baja varianza: las buenas se repiten varias veces y las malas desaparecen. Además, un 2 % de las partículas se vuelven a lanzar al azar por el mapa, para que el filtro pueda recuperarse si alguna vez converge a un sitio equivocado.</li>
+            <li><strong>Estimación:</strong> la posición que se muestra es la media ponderada de las partículas que están a menos de 0,5 m de la partícula con más peso, con la orientación promediada mediante senos y cosenos. No uso la media de todas porque, mientras quedan dos hipótesis en habitaciones distintas, la media caería en mitad de las dos.</li>
+        </ul>
+        <p>Para que el robot se mueva por la casa he usado un deambulador muy sencillo: avanza recto y, si el láser detecta algo a menos de 0,5 m delante, gira en el sitio hacia el lado más despejado hasta que vuelve a tener el camino libre.</p>
+
+        <h2 style="color: #8e44ad;">4. Mapa de Distancias y Conversión de Coordenadas</h2>
+        <p>Calcular para cada partícula y cada haz la distancia a la pared más cercana sería muy lento, así que al arrancar se precalcula un <strong>mapa de distancias</strong> con <code>cv2.distanceTransform</code>: una imagen del tamaño del mapa en la que cada píxel guarda cuántos metros hay hasta el borde de pared más cercano. Con él, evaluar un punto del láser es una simple consulta, y se pueden calcular todos los pesos de golpe con NumPy. A esta técnica se le llama <em>likelihood field</em>.</p>
+        <p>Para pasar de metros a píxeles no he calculado la escala y el origen a mano. Le pido a <code>WebGUI.poseToMap</code> la posición en píxeles de tres puntos, (0, 0), (10, 0) y (0, 10), y con eso obtengo la transformación lineal completa, incluyendo la escala (unos 101 píxeles por metro) y cualquier inversión de ejes. La transformación inversa sirve para convertir los píxeles libres en posiciones del mundo al inicializar las partículas.</p>
+
+        <h2 style="color: #8e44ad;">5. Problemas Encontrados y Depuración</h2>
+        <p>Las primeras versiones no se localizaban bien: la orientación estimada coincidía con la del robot, pero la nube de partículas acababa en otra habitación. Para encontrar el fallo hice dos herramientas de depuración:</p>
+        <ul>
+            <li><strong>Un script de comprobación del mapa:</strong> con el robot quieto, coloca los puntos del láser desde la pose real y prueba las cuatro combinaciones posibles de orden de ejes y sentido del láser. La correcta es la que deja los puntos encima de las paredes. Así descubrí que <code>poseToMap</code> devuelve <strong>[fila, columna]</strong> y no [columna, fila]; con el orden cambiado, el filtro comparaba el láser con un mapa reflejado respecto a la diagonal.</li>
+            <li><strong>Una traza de diagnóstico:</strong> cada diez actualizaciones muestra el error de la estimación, cuántas partículas hay cerca del robot real y a qué distancia media de las paredes caen los puntos del láser vistos desde la pose real y desde la mejor partícula. La pose real solo se usa para esta traza, nunca para localizar.</li>
+        </ul>
+        <p>Gracias a esa traza vi que la mejor partícula encajaba <em>perfectamente</em> (distancia 0,00 m), mejor incluso que la pose real. El motivo era que el mapa de distancias valía cero en cualquier píxel negro, y en este mapa el exterior de la casa y algunos muebles son zonas negras macizas. Una partícula pegada a una pared con el láser apuntando hacia fuera metía todos sus puntos en el negro y obtenía la puntuación máxima. La solución fue medir la distancia al <strong>borde</strong> de la pared desde los dos lados, de forma que un punto metido dentro de una zona negra también penaliza.</p>
+        <p>Por último, para evitar que el filtro se decida por una habitación demasiado pronto, la desviación σ del modelo de observación empieza en 0,8 m y baja poco a poco hasta 0,3 m durante las primeras 40 actualizaciones. Al principio el filtro es tolerante y mantiene vivas varias hipótesis; cuando el robot ya se ha movido lo suficiente para distinguirlas, se vuelve exigente.</p>
+
+        <h2 style="color: #8e44ad;">6. Observaciones</h2>
+        <p>Lo que más me ha llamado la atención de esta práctica es que el movimiento es lo que realmente localiza al robot. Con una sola lectura del láser hay muchas posiciones que encajan, porque varias habitaciones se parecen; pero al avanzar un par de metros, en una de ellas el robot chocaría con una pared y en otra no, y esas hipótesis se descartan solas.</p>
+        <p>También me ha servido para aprender a depurar algoritmos probabilísticos: mirar solo si la estimación es buena o mala no dice por qué falla. Comparar la puntuación de la pose real con la de la partícula ganadora permite distinguir si el problema está en el modelo (el sitio correcto puntúa peor) o en el muestreo (no hay partículas cerca del sitio correcto).</p>
+    </section>
+
+    <footer style="text-align: center; padding: 20px; color: #666; font-size: 0.8rem;">
+        &copy; 2026 Andrés Rosal - Prácticas de Robótica
+    </footer>
+
+</body>
+</html>
