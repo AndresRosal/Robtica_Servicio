@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>P6: Conducción Autónoma con Deep Learning - Andrés Rosal</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; background-color: #f9f9f9; margin: 0; padding: 0;">
+
+    <!-- Barra de navegación para volver -->
+    <nav style="background: #2c3e50; padding: 15px; text-align: left;">
+        <a href="index.html" style="color: white; text-decoration: none; font-weight: bold;">← Volver al Menú Principal</a>
+    </nav>
+
+    <section style="max-width: 800px; margin: 40px auto; background: white; padding: 40px; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
+        <h1 style="color: #2c3e50; border-bottom: 2px solid #16a085; padding-bottom: 10px; margin-top: 0;">Vlog: Práctica de Robótica de Servicio - Conducción Autónoma con Deep Learning</h1>
+        <p><strong>Autor:</strong> Andrés Rosal<br>
+        <strong>Asignatura:</strong> Robótica de Servicio</p>
+
+        <h2 style="color: #16a085;">1. Introducción y Retos Técnicos</h2>
+        <p>El objetivo de esta práctica es que un coche de Fórmula 1 recorra un circuito en Gazebo siguiendo la línea roja, usando solo la cámara que lleva delante. La diferencia con un sigue-líneas clásico es que aquí no hay filtro de color ni controlador PID: una <strong>red neuronal</strong> recibe la imagen y devuelve directamente la velocidad lineal <strong>v</strong> y la velocidad angular <strong>w</strong>. A este enfoque se le llama control visual de extremo a extremo (<em>end-to-end</em>).</p>
+
+        <p>Los principales retos han sido:</p>
+        <ul>
+            <li><strong>Preparar la imagen igual que en el entrenamiento:</strong> el recorte, el tamaño y el orden de los colores tienen que ser exactamente los mismos. Si cambia algo, la red recibe imágenes distintas de las que conoce y sus órdenes dejan de ser fiables.</li>
+            <li><strong>Convertir la salida de la red en una conducción estable:</strong> cada imagen se evalúa por separado, así que dos predicciones seguidas pueden ser algo distintas y hay que evitar que el coche oscile.</li>
+            <li><strong>Las curvas cerradas:</strong> el circuito mezcla rectas largas con curvas enlazadas, y hay que reducir la velocidad a tiempo para no salirse.</li>
+            <li><strong>Ejecutar el modelo en el simulador:</strong> la red tiene que cargarse y funcionar dentro del contenedor de RoboticsAcademy, que no es el mismo entorno en el que se entrena.</li>
+        </ul>
+
+        <h2 style="color: #16a085;">2. Demostración del Algoritmo</h2>
+        <p>En el vídeo se ve una vuelta completa al circuito, en algo más de cinco minutos. Arriba aparece la imagen de la cámara con las órdenes v y w que se están enviando al coche, y abajo el coche en Gazebo. La línea verde horizontal marca el recorte: la red solo ve lo que queda por debajo de ella. Se aprecia cómo la velocidad baja y w aumenta al entrar en las curvas.</p>
+
+        <!-- Contenedor del video -->
+        <div style="text-align: center; margin: 30px 0;">
+            <video width="100%" controls style="border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-width: 700px;">
+                <source src="p6_conduccion.mp4" type="video/mp4">
+                Tu navegador no soporta la reproducción de video.
+            </video>
+        </div>
+
+        <h2 style="color: #16a085;">3. La Red Neuronal</h2>
+        <p>La red tiene la estructura de <strong>PilotNet</strong>, la que propuso NVIDIA para conducción autónoma. Es pequeña, con unos 252.000 parámetros, y el archivo del modelo ocupa solo 1 MB. Está hecha en PyTorch y exportada a formato <strong>ONNX</strong>, que permite ejecutarla en el simulador con <code>onnxruntime</code> sin necesidad de instalar PyTorch.</p>
+        <ul style="background: #e8f6f3; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Entrada:</strong> una imagen en color de 200 x 66 píxeles. La propia red pasa los valores de 0-255 al rango de -1 a 1.</li>
+            <li><strong>Cinco capas convolucionales:</strong> las tres primeras con filtros de 5x5 y paso 2 (24, 36 y 48 filtros), que van reduciendo la imagen, y las dos últimas con filtros de 3x3 (64 y 64). Son las que extraen de la imagen la forma y la posición de la línea.</li>
+            <li><strong>Cuatro capas densas:</strong> de 100, 50, 10 y 2 neuronas. Convierten esas características en las dos órdenes de control. Todas las capas menos la última usan la activación ELU.</li>
+            <li><strong>Salida:</strong> v y w. La red trabaja con valores normalizados y al final los devuelve a sus unidades reales con la media y la desviación típica de cada uno. Como v y w tienen escalas distintas, así ninguna pesa más que la otra.</li>
+        </ul>
+
+        <h2 style="color: #16a085;">4. Del Píxel a las Ruedas</h2>
+        <p>En cada iteración el programa repite estos pasos:</p>
+        <ul style="background: #e8f6f3; padding: 20px 40px; border-radius: 8px;">
+            <li><strong>Preprocesado:</strong> se quitan las 230 filas superiores de la imagen, donde solo hay cielo y horizonte, y el resto se reduce a 200 x 66 píxeles.</li>
+            <li><strong>Predicción:</strong> la imagen pasa por la red y se obtienen v y w.</li>
+            <li><strong>Escalado de la velocidad:</strong> la v predicha se multiplica por 0,7 para conducir con más margen.</li>
+            <li><strong>Frenada en curva:</strong> la velocidad se divide entre <em>1 + |w| / 2,5</em>, de modo que cuanto más gira el coche, más despacio va.</li>
+            <li><strong>Límites de seguridad:</strong> v se mantiene entre 2 y 7, y w entre -2,5 y 2,5, para que una mala predicción no produzca una orden brusca.</li>
+            <li><strong>Suavizado:</strong> se aplica un filtro paso bajo que hace la media entre la orden nueva y la anterior. Esto reduce las oscilaciones a cambio de un pequeño retardo.</li>
+        </ul>
+
+        <h2 style="color: #16a085;">5. Problemas Encontrados y Depuración</h2>
+        <p>La parte que más guerra me ha dado no ha sido la conducción, sino conseguir que el modelo se ejecutase en el simulador:</p>
+        <ul>
+            <li><strong>El modelo no aparecía:</strong> el programa se ejecuta dentro de un contenedor Docker, que no ve los archivos de mi ordenador. El archivo <code>model.onnx</code> tiene que estar dentro del contenedor, en la misma carpeta que el código.</li>
+            <li><strong>El programa se paraba sin dar ningún error:</strong> una vez encontrado el modelo, el coche no se movía y la consola no decía nada. Añadí trazas numeradas en cada paso y vi que la última era la de cargar el modelo con la GPU (CUDA). Al cargarlo solo con la CPU empezó a funcionar.</li>
+        </ul>
+        <p>Usar la CPU no ha sido un problema: al ser una red tan pequeña, en mi ordenador tarda unos 5 ms por imagen.</p>
+
+        <h2 style="color: #16a085;">6. Observaciones</h2>
+        <p>El coche completa la vuelta sin salirse, pero en algunas rectas circula un poco desplazado respecto a la línea en lugar de ir justo encima. Es una diferencia interesante con un controlador clásico: un PID calcula el error respecto a la línea y lo corrige de forma explícita, mientras que la red no tiene ningún error que minimizar mientras conduce, solo responde a cada imagen con las órdenes que ha aprendido.</p>
+        <p>A cambio, no hay que programar a mano cómo detectar la línea ni cómo reaccionar a cada tipo de curva. El control clásico que queda alrededor de la red (límites, frenada en curva y suavizado) es muy sencillo, pero ayuda a que sus predicciones se conviertan en una conducción estable.</p>
+    </section>
+
+    <footer style="text-align: center; padding: 20px; color: #666; font-size: 0.8rem;">
+        &copy; 2026 Andrés Rosal - Prácticas de Robótica
+    </footer>
+
+</body>
+</html>
